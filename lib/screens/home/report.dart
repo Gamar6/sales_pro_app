@@ -53,6 +53,8 @@ class _VisitFormPageState extends State<VisitFormPage> {
   bool _isVisitChecked = false;
   bool _isStikerChecked = false;
   bool _isOrderChecked = false;
+  bool _isTukarFakturChecked = false;
+  bool _isTagihanChecked = false;
   bool _isLainLainChecked = false;
 
   final List<XFile> _selectedImages = [];
@@ -100,6 +102,14 @@ class _VisitFormPageState extends State<VisitFormPage> {
 
     if (_isOrderChecked) {
       aktivitas.add('Order');
+    }
+
+    if (_isTukarFakturChecked) {
+      aktivitas.add('Tukar Faktur');
+    }
+
+    if (_isTagihanChecked) {
+      aktivitas.add('Tagihan');
     }
 
     if (_isLainLainChecked) {
@@ -630,6 +640,24 @@ class _VisitFormPageState extends State<VisitFormPage> {
               onChanged: (value) {
                 setState(() {
                   _isOrderChecked = value;
+                });
+              },
+            ),
+            _buildCheckboxItem(
+              label: 'Tukar Faktur',
+              value: _isTukarFakturChecked,
+              onChanged: (value) {
+                setState(() {
+                  _isTukarFakturChecked = value;
+                });
+              },
+            ),
+            _buildCheckboxItem(
+              label: 'Tagihan',
+              value: _isTagihanChecked,
+              onChanged: (value) {
+                setState(() {
+                  _isTagihanChecked = value;
                 });
               },
             ),

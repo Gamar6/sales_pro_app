@@ -6,7 +6,9 @@ import '../../widgets/bottom_nav_widget.dart';
 import '../../widgets/home_header.dart';
 import '../../models/stock_model.dart';
 import '../../models/field_store_model.dart';
+import '../../models/weekly_visit_plan_item.dart';
 import '../../services/stock_service.dart';
+import '../../services/weekly_visit_planner_service.dart';
 import 'add_field_store_screen.dart';
 import '../profile/profile_screen.dart';
 import '../retensi/retensi_toko.dart';
@@ -14,6 +16,7 @@ import '../sim_harga/sim_harga.dart';
 import '../stock/stock_page.dart';
 import './detail_kunjungan_page.dart';
 import './history_visit.dart';
+import './weekly_visit_planner_page.dart';
 import '../../services/auth_service.dart';
 import '../../widgets/async_state_widgets.dart';
 
@@ -44,11 +47,18 @@ class _HomeScreenState extends State<HomeScreen> {
   final int _targetToday = 5;
   int _monthlyTrips = 0;
   List<dynamic> _recentVisits = [];
+  List<WeeklyVisitPlanItem> _todayPlans = [];
+  bool _isLoadingTodayPlans = true;
+  String? _todayPlansError;
+  bool _showTodaySchedule = true;
+  int _todayPlansRequestGeneration = 0;
 
   List<StockProduct> _stockProducts = [];
   bool _isLoadingStock = false;
 
   final VisitService _visitService = VisitService();
+  final WeeklyVisitPlannerService _weeklyVisitPlannerService =
+      const WeeklyVisitPlannerService();
   final ApiService _apiService = ApiService();
 
   @override
@@ -65,7 +75,45 @@ class _HomeScreenState extends State<HomeScreen> {
       _loadUserProfile(),
       _loadActiveVisit(),
       _loadDashboardData(),
+      _loadTodayVisitPlans(),
     ], eagerError: false);
+  }
+
+  Future<void> _loadTodayVisitPlans() async {
+    if (!mounted) return;
+    final requestGeneration = ++_todayPlansRequestGeneration;
+    setState(() {
+      _isLoadingTodayPlans = _todayPlans.isEmpty;
+      _todayPlansError = null;
+    });
+
+    try {
+      final items = await _weeklyVisitPlannerService.fetchWeek(DateTime.now());
+      if (!mounted || requestGeneration != _todayPlansRequestGeneration) return;
+
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final todayPlans = items.where((item) {
+        return item.scheduledDate.year == today.year &&
+            item.scheduledDate.month == today.month &&
+            item.scheduledDate.day == today.day;
+      }).toList();
+
+      setState(() {
+        _todayPlans = todayPlans;
+        _isLoadingTodayPlans = false;
+      });
+    } catch (error) {
+      if (!mounted || requestGeneration != _todayPlansRequestGeneration) return;
+      setState(() {
+        _todayPlansError = error.toString();
+        _isLoadingTodayPlans = false;
+      });
+    }
+  }
+
+  Future<void> _refreshDashboardContent() async {
+    await Future.wait([_loadDashboardData(), _loadTodayVisitPlans()]);
   }
 
   void _handleNavigationTap(int index) {
@@ -303,7 +351,7 @@ class _HomeScreenState extends State<HomeScreen> {
             _activeVisitId = null;
             _activeStoreId = null;
           });
-          _loadDashboardData();
+          _refreshDashboardContent();
         },
       ),
     );
@@ -448,7 +496,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return RefreshIndicator(
-      onRefresh: _loadDashboardData,
+      onRefresh: _refreshDashboardContent,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
@@ -536,46 +584,154 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 44,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const WeeklyVisitPlannerPage(),
+                    ),
+                  ).then((_) => _loadTodayVisitPlans());
+                },
+                icon: const Icon(Icons.calendar_month_outlined, size: 18),
+                label: const Text(
+                  'PLANNER KUNJUNGAN MINGGUAN',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ),
+            ),
             const SizedBox(height: 16),
-            _buildHistoryHeader(context),
+            _buildVisitSectionHeader(),
             const SizedBox(height: 4),
-            _buildHistoryList(),
+            if (_showTodaySchedule)
+              _buildTodaySchedule()
+            else
+              _buildHistoryList(),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildHistoryHeader(BuildContext context) {
+  Widget _buildVisitSectionHeader() {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        const Text(
-          'RIWAYAT KUNJUNGAN',
+        Expanded(
+          child: _buildVisitSectionTab(
+            label: 'Jadwal Hari Ini',
+            selected: _showTodaySchedule,
+            onTap: () => setState(() => _showTodaySchedule = true),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _buildVisitSectionTab(
+            label: 'History',
+            selected: !_showTodaySchedule,
+            onTap: () => setState(() => _showTodaySchedule = false),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildVisitSectionTab({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFF003F87) : Colors.white,
+          border: Border.all(
+            color: selected ? const Color(0xFF003F87) : const Color(0xFFC2C6D4),
+          ),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(
+          label,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.bold,
-            letterSpacing: 0.5,
-            color: Color(0xFF141D23),
+            color: selected ? Colors.white : const Color(0xFF424752),
           ),
         ),
-        TextButton(
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => const VisitHistoryPage()),
-            ).then((_) => _loadDashboardData());
-          },
-          style: TextButton.styleFrom(
-            padding: EdgeInsets.zero,
-            minimumSize: Size.zero,
-          ),
-          child: const Text(
-            'VIEW ALL',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
-              color: Color(0xFF003F87),
+      ),
+    );
+  }
+
+  Widget _buildTodaySchedule() {
+    final Widget scheduleContent;
+    if (_isLoadingTodayPlans && _todayPlans.isEmpty) {
+      scheduleContent = const Padding(
+        padding: EdgeInsets.all(20),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    } else if (_todayPlans.isEmpty && _todayPlansError != null) {
+      scheduleContent = AppErrorState(
+        title: 'Gagal memuat jadwal hari ini',
+        message: _todayPlansError!,
+        onRetry: _loadTodayVisitPlans,
+      );
+    } else if (_todayPlans.isEmpty) {
+      scheduleContent = Container(
+        padding: const EdgeInsets.all(16),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: const Color(0xFFC2C6D4)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Text(
+          'Tidak ada jadwal kunjungan hari ini.',
+          style: TextStyle(fontSize: 12, color: Color(0xFF424752)),
+        ),
+      );
+    } else {
+      scheduleContent = Column(
+        children: [
+          if (_todayPlansError != null)
+            AppErrorState(
+              title: 'Gagal memperbarui jadwal hari ini',
+              message: _todayPlansError!,
+              onRetry: _loadTodayVisitPlans,
+            ),
+          ..._todayPlans.map(_buildTodayScheduleItem),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        scheduleContent,
+        Align(
+          alignment: Alignment.center,
+          child: TextButton.icon(
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const WeeklyVisitPlannerPage(),
+                ),
+              ).then((_) => _loadTodayVisitPlans());
+            },
+            icon: const Icon(Icons.calendar_month_outlined, size: 16),
+            label: const Text('Lihat jadwal selengkapnya'),
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF003F87),
             ),
           ),
         ),
@@ -583,57 +739,141 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildHistoryList() {
-    if (_recentVisits.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.all(16),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          border: Border.all(color: const Color(0xFFC2C6D4)),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: const Text(
-          'kamu belum mengunjungi toko manapun hari ini',
-          style: TextStyle(fontSize: 12, color: Color(0xFF424752)),
-        ),
-      );
-    }
+  Widget _buildTodayScheduleItem(WeeklyVisitPlanItem item) {
+    final status = switch (item.status) {
+      'Visited' => ('Sudah dikunjungi', const Color(0xFF166534)),
+      'Missed' => ('Terlewat', const Color(0xFFB91C1C)),
+      _ => ('Direncanakan', const Color(0xFF1D4ED8)),
+    };
 
-    return Column(
-      children: _recentVisits.map((visit) {
-        final partner = visit['partner'] as Map<String, dynamic>?;
-        final outletName = partner?['name']?.toString() ?? 'Nama Toko';
-        final address = partner?['street']?.toString() ?? 'Alamat Toko';
-
-        String time = '00:00';
-        if (visit['check_in_at'] != null) {
-          final checkIn = DateTime.tryParse(
-            visit['check_in_at'].toString(),
-          )?.toLocal();
-          if (checkIn != null) {
-            time =
-                "${checkIn.hour.toString().padLeft(2, '0')}:${checkIn.minute.toString().padLeft(2, '0')}";
-          }
-        }
-
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) =>
-                      DetailKunjunganPage(visit: visit as Map<String, dynamic>),
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFC2C6D4)),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.storefront, size: 18, color: Color(0xFF003F87)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  item.customerName,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF003F87),
+                  ),
                 ),
-              );
-            },
-            child: _buildHistoryItem(outletName, address, time),
+              ),
+              Text(
+                status.$1,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: status.$2,
+                ),
+              ),
+            ],
           ),
-        );
-      }).toList(),
+          if (item.priority?.isNotEmpty == true)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Prioritas: ${item.priority}',
+                style: const TextStyle(fontSize: 12, color: Color(0xFF424752)),
+              ),
+            ),
+          if (item.task?.isNotEmpty == true)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Tugas: ${item.task}',
+                style: const TextStyle(fontSize: 12, color: Color(0xFF424752)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHistoryList() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_recentVisits.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(16),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border.all(color: const Color(0xFFC2C6D4)),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: const Text(
+              'kamu belum mengunjungi toko manapun hari ini',
+              style: TextStyle(fontSize: 12, color: Color(0xFF424752)),
+            ),
+          )
+        else
+          ..._recentVisits.map((visit) {
+            final partner = visit['partner'] as Map<String, dynamic>?;
+            final outletName = partner?['name']?.toString() ?? 'Nama Toko';
+            final address = partner?['street']?.toString() ?? 'Alamat Toko';
+
+            String time = '00:00';
+            if (visit['check_in_at'] != null) {
+              final checkIn = DateTime.tryParse(
+                visit['check_in_at'].toString(),
+              )?.toLocal();
+              if (checkIn != null) {
+                time =
+                    "${checkIn.hour.toString().padLeft(2, '0')}:${checkIn.minute.toString().padLeft(2, '0')}";
+              }
+            }
+
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => DetailKunjunganPage(
+                        visit: visit as Map<String, dynamic>,
+                      ),
+                    ),
+                  );
+                },
+                child: _buildHistoryItem(outletName, address, time),
+              ),
+            );
+          }),
+        if (!_showTodaySchedule)
+          Align(
+            alignment: Alignment.center,
+            child: TextButton.icon(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const VisitHistoryPage()),
+                ).then((_) => _refreshDashboardContent());
+              },
+              icon: const Icon(Icons.history, size: 16),
+              label: const Text('VIEW ALL'),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFF003F87),
+              ),
+            ),
+          ),
+      ],
     );
   }
 
